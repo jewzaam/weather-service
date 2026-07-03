@@ -69,6 +69,24 @@ docker build -t weather-service .
 docker run -e WEATHER_API_KEYS=testkey -p 9213:9213 weather-service
 ```
 
+Or via the Makefile (uses docker, falls back to podman):
+
+```bash
+make build-image                       # build weather-service:<version>
+make run-image WEATHER_API_KEYS=testkey  # run it locally on 127.0.0.1:9213
+```
+
+### Publish to GHCR
+
+`make push-image` tags and pushes to `ghcr.io/jewzaam/weather-service`
+(`:<version>` from `pyproject.toml` plus `:latest`). It is a manual, local push;
+log in first with a classic PAT that has the `write:packages` scope:
+
+```bash
+echo "$GHCR_PAT" | docker login ghcr.io -u jewzaam --password-stdin
+make push-image
+```
+
 ## Develop
 
 ```bash

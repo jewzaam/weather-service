@@ -1,9 +1,22 @@
 # Makefile for weather_service
 
-.PHONY: check help clean format install install-dev run
+.PHONY: check help clean format install install-dev run build-image run-image push-image
 
 PACKAGE_NAME ?= weather_service
-PROJECT_NAME ?= $(PACKAGE_NAME)
+PROJECT_NAME ?= weather-service
+
+# Container image coordinates. IMAGE_TAG is read from the pyproject version so
+# the pushed tag always matches the released version.
+IMAGE_NAME ?= $(PROJECT_NAME)
+IMAGE_TAG ?= $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' pyproject.toml)
+REGISTRY ?= ghcr.io/jewzaam
+
+# Container builder: prefer docker, fall back to podman. Override with
+# DOCKER=<path> when neither is on PATH.
+DOCKER ?= $(shell command -v docker 2>/dev/null || command -v podman 2>/dev/null)
+
+# Local container verification (run-image). Override per-environment.
+HOST_PORT ?= 127.0.0.1:9213
 
 ifeq ($(OS),Windows_NT)
     VENV_DIR ?= .venv
@@ -48,3 +61,22 @@ install-dev: $(PYTHON)  ## Editable install + dev extras
 
 run: install  ## Run the service locally
 	$(PYTHON) -m weather_service --config config.yaml
+
+build-image:  ## Build the OCI container image (docker or podman)
+	@if [ -z "$(DOCKER)" ]; then echo "build-image: no container builder on PATH (docker or podman). Set DOCKER=<path> to override." >&2; exit 1; fi
+	"$(DOCKER)" build -t $(IMAGE_NAME):$(IMAGE_TAG) .
+
+run-image:  ## Run the built container locally (needs WEATHER_API_KEYS)
+	@if [ -z "$(DOCKER)" ]; then echo "run-image: no container runtime on PATH (docker or podman). Set DOCKER=<path> to override." >&2; exit 1; fi
+	@if [ -z "$(WEATHER_API_KEYS)" ]; then echo "run-image: set WEATHER_API_KEYS=<key[,key]> so the auth gate accepts requests." >&2; exit 1; fi
+	"$(DOCKER)" run --rm --name $(PROJECT_NAME) \
+	    -p $(HOST_PORT):9213 \
+	    -e WEATHER_API_KEYS=$(WEATHER_API_KEYS) \
+	    $(IMAGE_NAME):$(IMAGE_TAG)
+
+push-image: build-image  ## Tag + push the OCI image to $(REGISTRY)
+	@if [ -z "$(DOCKER)" ]; then echo "push-image: no container runtime on PATH (docker or podman). Set DOCKER=<path> to override." >&2; exit 1; fi
+	"$(DOCKER)" tag $(IMAGE_NAME):$(IMAGE_TAG) $(REGISTRY)/$(IMAGE_NAME):$(IMAGE_TAG)
+	"$(DOCKER)" tag $(IMAGE_NAME):$(IMAGE_TAG) $(REGISTRY)/$(IMAGE_NAME):latest
+	"$(DOCKER)" push $(REGISTRY)/$(IMAGE_NAME):$(IMAGE_TAG)
+	"$(DOCKER)" push $(REGISTRY)/$(IMAGE_NAME):latest
