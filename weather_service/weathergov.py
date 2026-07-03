@@ -1,10 +1,14 @@
+import logging
 import requests
 import datetime
 import isodate
 
-import weather
+from weather_service import weather
 
-API_BASE="https://api.weather.gov"
+logger = logging.getLogger(__name__)
+
+API_BASE = "https://api.weather.gov"
+
 
 class WeatherGov(weather.Weather):
     def __init__(self):
@@ -23,7 +27,7 @@ class WeatherGov(weather.Weather):
                 "request_urls": [
                     request_url_points,
                 ],
-                "coordinates": [latitude,longitude],
+                "coordinates": [latitude, longitude],
             },
             "data": {},
             "status": {
@@ -40,7 +44,7 @@ class WeatherGov(weather.Weather):
             output["status"]["http_response_code"] = response.status_code
             output["status"]["http_request_url"] = request_url_points
             output["status"]["responded"] = str(datetime.datetime.now())
-            print(response.content)
+            logger.warning("weather.gov points lookup failed: %s", response.status_code)
             return output
 
         # using raw forecast
@@ -53,7 +57,7 @@ class WeatherGov(weather.Weather):
             output["status"]["http_response_code"] = response.status_code
             output["status"]["http_request_url"] = forecast_grid_data
             output["status"]["responded"] = str(datetime.datetime.now())
-            print(response.content)
+            logger.warning("weather.gov grid data failed: %s", response.status_code)
             return output
         else:
             data = response.json()
@@ -73,76 +77,78 @@ class WeatherGov(weather.Weather):
                     "quantitativePrecipitation",
                     "pressure",
                     "visibility",
-                    "weather", # special handling
+                    "weather",  # special handling
                 ]:
                     # it isn't one I care about
                     continue
-            
+
                 if "values" not in data["properties"][key]:
                     # there is no data, skip
                     continue
 
-                uom=""
+                uom = ""
                 if "uom" in data["properties"][key]:
-                    uom=data["properties"][key]["uom"].split(":")[1]
+                    uom = data["properties"][key]["uom"].split(":")[1]
                     if uom == "degree_(angle)":
-                        uom="degrees"
+                        uom = "degrees"
                     elif uom == "km_h-1":
-                        uom="kph"
+                        uom = "kph"
                     elif uom == "degC":
-                        uom="celsius"
-                
+                        uom = "celsius"
+
                 for v in data["properties"][key]["values"]:
                     # always has 'validTime' and 'value'
-                    # data for value is usually float, but for key="weather" it is an object
+                    # value is usually float, but for key="weather" it is object
                     # https://en.wikipedia.org/wiki/ISO_8601#Durations
-                    _validTime, _duration=v["validTime"].split("/")
-                    value=v["value"]
+                    _validTime, _duration = v["validTime"].split("/")
+                    value = v["value"]
 
                     # convert pressure to millibars, it comes as Hg
                     if key == "pressure":
-                        uom="millibars"
-                        value=self.convert_Hg_to_millibars(value)
+                        uom = "millibars"
+                        value = self.convert_Hg_to_millibars(value)
 
                     # convert to date
-                    validTime=datetime.datetime.strptime(_validTime, "%Y-%m-%dT%H:%M:%S%z")
+                    validTime = datetime.datetime.strptime(
+                        _validTime, "%Y-%m-%dT%H:%M:%S%z"
+                    )
 
                     # convert duration (hours)
-                    dur=isodate.parse_duration(_duration)
-                    duration_h=int(dur.days * 24 + dur.seconds / 3600)
+                    dur = isodate.parse_duration(_duration)
+                    duration_h = int(dur.days * 24 + dur.seconds / 3600)
 
                     for i in range(0, duration_h):
-                        o_key=self.output_date(validTime, i)
+                        o_key = self.output_date(validTime, i)
 
                         if o_key not in output["data"]:
                             # always set "dt"!
-                            dt=datetime.datetime.fromisoformat(o_key.replace("Z", "+00:00")).timestamp()
+                            dt = datetime.datetime.fromisoformat(
+                                o_key.replace("Z", "+00:00")
+                            ).timestamp()
                             output["data"][o_key] = {
                                 "dt": dt,
                             }
 
                         if key != "weather":
-                            output["data"][o_key][key]={
+                            output["data"][o_key][key] = {
                                 "value": value,
                                 "uom": self.normalized_uom(uom),
                             }
                         else:
-                            w_value=""
+                            w_value = ""
                             # value is an array in the case of "weather"
                             for v in value:
                                 if w_value != "":
-                                    w_value+="and "
+                                    w_value += "and "
                                 if "coverage" in v and v["coverage"] is not None:
-                                    w_value+=v["coverage"]+" "
+                                    w_value += v["coverage"] + " "
                                 if "intensity" in v and v["intensity"] is not None:
-                                    w_value+=v["intensity"]+" "
+                                    w_value += v["intensity"] + " "
                                 if "weather" in v and v["weather"] is not None:
-                                    w_value+=v["weather"]+" "
+                                    w_value += v["weather"] + " "
 
                             w_value = w_value.replace("_", " ")
-                            output["data"][o_key][key]={
-                                "value": w_value.strip()
-                            }
-            
+                            output["data"][o_key][key] = {"value": w_value.strip()}
+
             output["status"]["responded"] = str(datetime.datetime.now())
             return output

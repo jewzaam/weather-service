@@ -1,10 +1,10 @@
 import json
-import httpimport
 import datetime
 
 from expiring_lru_cache import lru_cache
+from werkzeug.datastructures import ImmutableMultiDict
 
-import utility
+from weather_service import utility
 
 """
 Metrics:
@@ -16,6 +16,7 @@ Metrics:
     weatherService_get_forecast_implementation_error_total{source}
 """
 
+
 class Weather:
     source = ""
 
@@ -23,7 +24,7 @@ class Weather:
         return str(date + datetime.timedelta(hours=offset_hours))
 
     def convert_F_to_C(self, temp_F):
-        return (temp_F-32)/1.8
+        return (temp_F - 32) / 1.8
 
     def convert_Hg_to_millibars(self, pressure_Hg):
         return pressure_Hg * 33.864
@@ -33,7 +34,7 @@ class Weather:
 
     def get_source(self):
         return self.source
-    
+
     def get_required_paramters(self):
         return []
 
@@ -42,7 +43,7 @@ class Weather:
             "{:.2f}".format(latitude),
             "{:.2f}".format(longitude),
         ]
-    
+
     def normalized_uom(self, uom):
         if uom == "C":
             return "celsius"
@@ -55,31 +56,58 @@ class Weather:
             if p not in parameters.keys():
                 raise ValueError(f"missing parameter: {p}")
 
+        # The cache below keys on the args, which must be hashable. Plain dicts
+        # are not; ImmutableMultiDict is (this is what request.args already is).
+        if not isinstance(parameters, ImmutableMultiDict):
+            parameters = ImmutableMultiDict(parameters)
+
         try:
-            coordinates=self.__normalize_coordinates(float(latitude), float(longitude))
-            forecast = self.__get_forecast_cached(coordinates[0], coordinates[1], parameters)
+            coordinates = self.__normalize_coordinates(
+                float(latitude), float(longitude)
+            )
+            forecast = self.__get_forecast_cached(
+                coordinates[0], coordinates[1], parameters
+            )
             is_valid, _ = self.validate_output(forecast)
-            utility.inc("weatherService_get_forecast_success_total", {"source": self.get_source()})
+            utility.inc(
+                "weatherService_get_forecast_success_total",
+                {"source": self.get_source()},
+            )
             if not is_valid:
-                utility.inc("weatherService_get_forecast_invalid_total", {"source": self.get_source()})
+                utility.inc(
+                    "weatherService_get_forecast_invalid_total",
+                    {"source": self.get_source()},
+                )
             return forecast
         except Exception as e:
-            # fail for any reason, make sure we have error metric and re-raise the error
-            utility.inc("weatherService_get_forecast_error_total", {"source": self.get_source()})
+            # fail for any reason, make sure we have error metric and re-raise
+            utility.inc(
+                "weatherService_get_forecast_error_total",
+                {"source": self.get_source()},
+            )
             raise e
 
-    @lru_cache(expires_after=30) # 30 seconds
+    @lru_cache(expires_after=30)  # 30 seconds
     def __get_forecast_cached(self, latitude, longitude, parameters):
         try:
             forecast = self.get_forecast_implementation(latitude, longitude, parameters)
             is_valid, _ = self.validate_output(forecast)
-            utility.inc("weatherService_get_forecast_implementation_success_total", {"source": self.get_source()})
+            utility.inc(
+                "weatherService_get_forecast_implementation_success_total",
+                {"source": self.get_source()},
+            )
             if not is_valid:
-                utility.inc("weatherService_get_forecast_implementation_invalid_total", {"source": self.get_source()})
+                utility.inc(
+                    "weatherService_get_forecast_implementation_invalid_total",
+                    {"source": self.get_source()},
+                )
             return forecast
         except Exception as e:
-            # fail for any reason, make sure we have error metric and re-raise the error
-            utility.inc("weatherService_get_forecast_implementation_error_total", {"source": self.get_source()})
+            # fail for any reason, make sure we have error metric and re-raise
+            utility.inc(
+                "weatherService_get_forecast_implementation_error_total",
+                {"source": self.get_source()},
+            )
             raise e
 
     def get_forecast_implementation(self, latitude, longitude, parameters={}):
@@ -123,7 +151,7 @@ class Weather:
                     is_valid = False
                     errors.append(f"unexpected key: data.DATE.{key}")
                     continue
-                
+
                 if isinstance(output["data"][date][key], dict):
                     for key2 in output["data"][date][key]:
                         if key2 not in [
@@ -142,5 +170,5 @@ class Weather:
                     is_valid = False
                     errors.append(f"missing required key: data.DATE.{key}")
                     continue
-                
+
         return is_valid, errors

@@ -1,7 +1,8 @@
 import requests
 import datetime
 
-import weather
+from weather_service import weather
+
 
 class OpenWeatherMap(weather.Weather):
     def __init__(self):
@@ -13,16 +14,29 @@ class OpenWeatherMap(weather.Weather):
         ]
 
     def get_forecast_implementation(self, latitude, longitude, parameters):
-        # already have validated in parent class that required params are included, blindly use them
+        # parent already validated required params are present, blindly use them
         apikey = parameters["apikey"]
 
-        request_url_onecall = f"https://api.openweathermap.org/data/3.0/onecall?appid={apikey}&lat={latitude}&lon={longitude}&exclude=minutely,daily,current&units=metric"
+        base_url = "https://api.openweathermap.org/data/3.0/onecall"
+        query = {
+            "lat": latitude,
+            "lon": longitude,
+            "exclude": "minutely,daily,current",
+            "units": "metric",
+        }
+
+        # Display URL deliberately omits the caller's apikey so it never lands
+        # in the response body, logs, or metrics.
+        display_url = (
+            f"{base_url}?lat={latitude}&lon={longitude}"
+            f"&exclude=minutely,daily,current&units=metric"
+        )
 
         output = {
             "metadata": {
                 "source": self.get_source(),
                 "request_urls": [
-                    request_url_onecall,
+                    display_url,
                 ],
                 "coordinates": [latitude, longitude],
             },
@@ -33,13 +47,13 @@ class OpenWeatherMap(weather.Weather):
             },
         }
 
-        # get the data
-        response = requests.get(request_url_onecall)
+        # get the data; apikey is passed via params, not the displayed URL
+        response = requests.get(base_url, params={**query, "appid": apikey})
 
         if response.status_code != 200:
             output["status"]["success"] = "false"
             output["status"]["http_response_code"] = response.status_code
-            output["status"]["http_request_url"] = request_url_onecall
+            output["status"]["http_request_url"] = display_url
             output["status"]["responded"] = str(datetime.datetime.now())
             return output
         else:
@@ -62,10 +76,12 @@ class OpenWeatherMap(weather.Weather):
                 #   weather
 
                 # the key for output is the date
-                validTime=datetime.datetime.fromtimestamp(data["dt"], datetime.timezone.utc)
+                validTime = datetime.datetime.fromtimestamp(
+                    data["dt"], datetime.timezone.utc
+                )
 
                 # and that date as the key in object must be consistent
-                o_key=self.output_date(validTime, 0)
+                o_key = self.output_date(validTime, 0)
                 output["data"][o_key] = {
                     "dt": data["dt"],
                 }
@@ -151,7 +167,7 @@ class OpenWeatherMap(weather.Weather):
                     w_value = ""
                     for w in data["weather"]:
                         if "description" in w:
-                            w_value+=w["description"] + " "
+                            w_value += w["description"] + " "
                     output["data"][o_key]["weather"] = {
                         "value": w_value.strip(),
                     }
