@@ -4,5 +4,7 @@ sources:
 metrics:
   port: 8013
 service:
-  host: "127.0.0.1"
+  host: "0.0.0.0"
   port: 9213
+# Per-caller request cap. Override with env WEATHER_RATE_LIMIT.
+ratelimit: "60/minute"
